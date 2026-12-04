@@ -1,0 +1,1 @@
+enum DoseStatus { taken, pending, notTaken }
