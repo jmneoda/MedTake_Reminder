@@ -7,7 +7,7 @@ import '../../core/widgets/status_chip.dart';
 import '../history_entry.dart';
 
 /// One card of the history, for example "Taken on time".
-/// It shows the newest entries first, and a button to show all of them.
+/// It shows the newest entries first, five at a time.
 class HistorySection extends StatefulWidget {
   const HistorySection({
     super.key,
@@ -16,8 +16,7 @@ class HistorySection extends StatefulWidget {
     required this.emptyText,
   });
 
-  /// How many entries show before "Show all".
-  static const initialCount = 5;
+  static const pageSize = 5;
 
   final String title;
   final List<HistoryEntry> entries;
@@ -28,7 +27,17 @@ class HistorySection extends StatefulWidget {
 }
 
 class _HistorySectionState extends State<HistorySection> {
-  bool _showAll = false;
+  int _page = 0;
+
+  @override
+  void didUpdateWidget(covariant HistorySection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.entries.length != oldWidget.entries.length) {
+      final pageCount = (widget.entries.length / HistorySection.pageSize)
+          .ceil();
+      _page = _page.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
+    }
+  }
 
   Widget _chipFor(HistoryChip chip) {
     switch (chip) {
@@ -49,10 +58,11 @@ class _HistorySectionState extends State<HistorySection> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final entries = widget.entries;
-    final canExpand = entries.length > HistorySection.initialCount;
-    final shown = (_showAll || !canExpand)
-        ? entries
-        : entries.take(HistorySection.initialCount).toList();
+    final pageCount = (entries.length / HistorySection.pageSize).ceil();
+    final currentPage = _page.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
+    final first = currentPage * HistorySection.pageSize;
+    final last = (first + HistorySection.pageSize).clamp(0, entries.length);
+    final shown = entries.skip(first).take(HistorySection.pageSize);
 
     return AppCard(
       child: Column(
@@ -99,16 +109,48 @@ class _HistorySectionState extends State<HistorySection> {
                   ],
                 ),
               ),
-          if (canExpand)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () => setState(() => _showAll = !_showAll),
-                child: Text(
-                  _showAll ? 'Show less' : 'Show all (${entries.length})',
+          if (entries.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                OutlinedButton(
+                  onPressed: currentPage > 0
+                      ? () => setState(() => _page = currentPage - 1)
+                      : null,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(88, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    textStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  child: const Text('‹ Previous'),
                 ),
-              ),
+                Text(
+                  '${first + 1}–$last of ${entries.length}\n'
+                  'Page ${currentPage + 1} of $pageCount',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+                ElevatedButton(
+                  onPressed: currentPage < pageCount - 1
+                      ? () => setState(() => _page = currentPage + 1)
+                      : null,
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(88, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    textStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  child: const Text('Next ›'),
+                ),
+              ],
             ),
+          ],
         ],
       ),
     );
