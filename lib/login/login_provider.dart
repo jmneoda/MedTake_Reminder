@@ -46,18 +46,24 @@ class LoginProvider extends ChangeNotifier with SafeNotifier {
     notifyListeners();
 
     try {
-      final returnUrl = Uri.base.replace(
-        queryParameters: const {'mode': 'resetPassword'},
-        fragment: '',
-      );
+      final actionCodeSettings = kIsWeb
+          ? ActionCodeSettings(
+              url: Uri.base
+                  .replace(
+                    queryParameters: const {'mode': 'resetPassword'},
+                    fragment: '',
+                  )
+                  .toString(),
+            )
+          : null;
       await _auth.sendPasswordResetEmail(
         email: email.trim(),
-        actionCodeSettings: ActionCodeSettings(url: returnUrl.toString()),
+        actionCodeSettings: actionCodeSettings,
       );
       return true;
     } on FirebaseAuthException catch (e) {
       debugPrint('PASSWORD RESET ERROR: ${e.code} - ${e.message}');
-      _errorMessage = _resetMessageFor(e.code);
+      _errorMessage = _resetMessageFor(e.code, e.message);
       return false;
     } catch (e) {
       debugPrint('PASSWORD RESET ERROR: $e');
@@ -121,7 +127,12 @@ class LoginProvider extends ChangeNotifier with SafeNotifier {
     notifyListeners();
   }
 
-  String _resetMessageFor(String code) {
+  String _resetMessageFor(String code, [String? details]) {
+    if (details?.toLowerCase().contains('configuration_not_found') ?? false) {
+      return 'Firebase Authentication is not configured to send password '
+          'reset emails. Enable Email/Password sign-in in Firebase.';
+    }
+
     switch (code) {
       case 'invalid-email':
         return 'Please enter a valid email address.';
@@ -135,6 +146,10 @@ class LoginProvider extends ChangeNotifier with SafeNotifier {
       case 'operation-not-allowed':
       case 'configuration-not-found':
         return 'Email/Password sign-in is not enabled in Firebase.';
+      case 'unknown':
+        return 'Firebase could not send the reset email. Check that this '
+            'Firebase project has Email/Password sign-in enabled, then try '
+            'again. If the problem continues, check the Firebase Auth logs.';
       default:
         return 'Could not send the reset email ($code). Please try again.';
     }

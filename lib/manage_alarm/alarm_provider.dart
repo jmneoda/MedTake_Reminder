@@ -10,6 +10,7 @@ import '../core/utils/safe_notifier.dart';
 import '../core/utils/save_helper.dart';
 import '../manage_medicine/medicine_model.dart';
 import 'alarm_model.dart';
+import 'alarm_notification_service.dart';
 import 'dose_record.dart';
 import 'schedule_builder.dart';
 
@@ -21,6 +22,8 @@ enum StopResult { taken, alreadyHandled, failed }
 /// but give up after 10 seconds with a clear message.
 ///
 /// It also rings: every second it looks for a dose whose time has come.
+/// Future doses are also scheduled with the operating system so they notify
+/// while the app is not running.
 /// - Within 3 minutes of the dose time: the dose is "ringing".
 /// - After 3 minutes with no Stop: the dose becomes Not Taken.
 class AlarmProvider extends ChangeNotifier with SafeNotifier {
@@ -34,8 +37,11 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final AlarmNotificationService _notificationService =
+      AlarmNotificationService();
   late final StreamSubscription<User?> _authSub;
   late final Timer _timer;
+  Future<void> _notificationSync = Future<void>.value();
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _alarmSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _doseSub;
 
@@ -145,6 +151,7 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
     _ringing = null;
     _handled.clear();
     _errorMessage = null;
+    _queueNotificationSync(_doses);
 
     if (user == null) {
       _isLoading = false;
@@ -208,7 +215,29 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
     _doses = list;
     _isLoading = false;
     notifyListeners();
+    _queueNotificationSync(_doses);
     _tick(); // check right away, do not wait for the next second
+  }
+
+  Future<void> _queueNotificationSync(Iterable<DoseRecord> doses) {
+    if (!_notificationService.supportsPlatform) {
+      return Future<void>.value();
+    }
+
+    final snapshot = doses.toList();
+    final sync = _notificationSync.then((_) async {
+      try {
+        await _notificationService.synchronize(snapshot);
+      } catch (error) {
+        debugPrint('ALARM NOTIFICATION SYNC ERROR: $error');
+        _errorMessage =
+            'Could not update background alarm reminders. Check notification '
+            'and exact-alarm permissions in device settings.';
+        notifyListeners();
+      }
+    });
+    _notificationSync = sync;
+    return sync;
   }
 
   // ---------------------------------------------------------- Ringing engine
@@ -240,6 +269,7 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
     if (uid == null) return;
 
     _handled.add(dose.id);
+    _queueNotificationSync(_doses.where((item) => item.id != dose.id));
     unawaited(_recordNotTaken(uid, dose));
   }
 
@@ -309,6 +339,7 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
         transaction.update(medicineRef, {'quantity': quantity - 1});
         return true;
       }, timeout: firestoreSaveTimeout);
+      _queueNotificationSync(_doses.where((item) => item.id != dose.id));
       _tick(); // stop ringing at once (and ring the next dose, if any)
       return wasPending ? StopResult.taken : StopResult.alreadyHandled;
     } catch (error) {
@@ -433,9 +464,41 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
       );
     }
 
+    var notificationsPrepared = false;
+    if (newDoses.isNotEmpty && _notificationService.supportsPlatform) {
+      try {
+        if (!await _notificationService.requestAlarmPermissions()) {
+          _errorMessage = _notificationService.permissionDeniedMessage;
+          notifyListeners();
+          return false;
+        }
+        await _notificationService.scheduleDoses(newDoses);
+        notificationsPrepared = true;
+      } catch (error) {
+        debugPrint('ALARM NOTIFICATION SCHEDULE ERROR: $error');
+        try {
+          await _notificationService.cancelDoses(newDoses);
+        } catch (cleanupError) {
+          debugPrint('ALARM NOTIFICATION CLEANUP ERROR: $cleanupError');
+        }
+        _errorMessage =
+            'Could not schedule this alarm on your phone. Check notification '
+            'and exact-alarm permissions, then try again.';
+        notifyListeners();
+        return false;
+      }
+    }
+
     try {
       await batch.commit().timeout(firestoreSaveTimeout);
     } catch (error) {
+      if (notificationsPrepared) {
+        try {
+          await _notificationService.cancelDoses(newDoses);
+        } catch (cleanupError) {
+          debugPrint('ALARM NOTIFICATION CLEANUP ERROR: $cleanupError');
+        }
+      }
       _onWriteError(error);
       return false;
     }
@@ -460,6 +523,7 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
         ...newDoses,
       ]..sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
       notifyListeners();
+      _queueNotificationSync(_doses);
       _tick();
     }
     return true;
@@ -489,6 +553,9 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
     }
     try {
       await batch.commit().timeout(firestoreSaveTimeout);
+      _queueNotificationSync(
+        _doses.where((dose) => dose.alarmId != alarm.id || !dose.isPending),
+      );
       return true;
     } catch (error) {
       _onWriteError(error);
