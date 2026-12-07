@@ -26,8 +26,10 @@ enum StopResult { taken, alreadyHandled, failed }
 /// while the app is not running.
 /// - Within 3 minutes of the dose time: the dose is "ringing".
 /// - After 3 minutes with no Stop: the dose becomes Not Taken.
-class AlarmProvider extends ChangeNotifier with SafeNotifier {
+class AlarmProvider extends ChangeNotifier
+    with SafeNotifier, WidgetsBindingObserver {
   AlarmProvider() {
+    WidgetsBinding.instance.addObserver(this);
     _authSub = _auth.userChanges().listen(_onUserChanged);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
@@ -238,6 +240,16 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
     });
     _notificationSync = sync;
     return sync;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || _uid == null || _isLoading) {
+      return;
+    }
+
+    _queueNotificationSync(_doses);
+    _tick();
   }
 
   // ---------------------------------------------------------- Ringing engine
@@ -571,6 +583,7 @@ class AlarmProvider extends ChangeNotifier with SafeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer.cancel();
     _authSub.cancel();
     _alarmSub?.cancel();
