@@ -4,19 +4,52 @@ import 'package:flutter/material.dart';
 import '../core/utils/date_text.dart';
 
 enum AlarmRingtone {
-  harpPulse('Warm Harp Pulse', 'audio/ringtone_harp_pulse.wav'),
-  airySynthGroove('Airy Synth Groove', 'audio/ringtone_airy_synth.wav'),
-  acousticRise('Acoustic Rise', 'audio/ringtone_acoustic_rise.wav'),
-  drivingChimes('Driving Chimes', 'audio/ringtone_driving_chimes.wav'),
-  flowingPiano('Flowing Piano', 'audio/ringtone_flowing_piano.wav'),
-  upliftingPulse('Uplifting Pulse', 'audio/ringtone_uplifting_pulse.wav'),
-  lofiMorning('Lo-Fi Morning', 'audio/ringtone_lofi_morning.wav'),
-  breakbeatRise('Breakbeat Rise', 'audio/ringtone_breakbeat_rise.wav');
+  harpPulse(
+    'Warm Harp Pulse',
+    'audio/ringtone_harp_pulse.wav',
+    'ringtone_harp_pulse',
+  ),
+  airySynthGroove(
+    'Airy Synth Groove',
+    'audio/ringtone_airy_synth.wav',
+    'ringtone_airy_synth',
+  ),
+  acousticRise(
+    'Acoustic Rise',
+    'audio/ringtone_acoustic_rise.wav',
+    'ringtone_acoustic_rise',
+  ),
+  drivingChimes(
+    'Driving Chimes',
+    'audio/ringtone_driving_chimes.wav',
+    'ringtone_driving_chimes',
+  ),
+  flowingPiano(
+    'Flowing Piano',
+    'audio/ringtone_flowing_piano.wav',
+    'ringtone_flowing_piano',
+  ),
+  upliftingPulse(
+    'Uplifting Pulse',
+    'audio/ringtone_uplifting_pulse.wav',
+    'ringtone_uplifting_pulse',
+  ),
+  lofiMorning(
+    'Lo-Fi Morning',
+    'audio/ringtone_lofi_morning.wav',
+    'ringtone_lofi_morning',
+  ),
+  breakbeatRise(
+    'Breakbeat Rise',
+    'audio/ringtone_breakbeat_rise.wav',
+    'ringtone_breakbeat_rise',
+  );
 
-  const AlarmRingtone(this.label, this.asset);
+  const AlarmRingtone(this.label, this.asset, this.androidSoundResource);
 
   final String label;
   final String asset;
+  final String androidSoundResource;
 
   static AlarmRingtone fromName(Object? name) => switch (name) {
     'gentleChime' => AlarmRingtone.harpPulse,

@@ -4,6 +4,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'alarm_model.dart';
 import 'dose_record.dart';
 
 class AlarmNotificationService {
@@ -18,8 +19,8 @@ class AlarmNotificationService {
 
   String get permissionDeniedMessage =>
       defaultTargetPlatform == TargetPlatform.android
-      ? 'Allow notifications and exact alarms for MedTake Reminder in device '
-            'settings to receive reminders while the app is closed.'
+      ? 'Allow notifications, exact alarms, and full-screen alarms for '
+            'MedTake Reminder in device settings to receive screen-off alerts.'
       : 'Allow notifications for MedTake Reminder to receive reminders while '
             'the app is closed.';
 
@@ -42,10 +43,14 @@ class AlarmNotificationService {
         await android?.requestExactAlarmsPermission();
       }
 
+      final fullScreenIntentGranted =
+          await android?.requestFullScreenIntentPermission();
       final notificationsEnabled = await android?.areNotificationsEnabled();
       final exactAlarmsEnabled =
           await android?.canScheduleExactNotifications();
-      return notificationsEnabled != false && exactAlarmsEnabled != false;
+      return notificationsEnabled != false &&
+          exactAlarmsEnabled != false &&
+          fullScreenIntentGranted != false;
     }
 
     final ios = _plugin
@@ -60,18 +65,27 @@ class AlarmNotificationService {
         true;
   }
 
-  Future<void> scheduleDoses(Iterable<DoseRecord> doses) async {
+  Future<void> scheduleDoses(
+    Iterable<DoseRecord> doses, {
+    required Map<String, AlarmRingtone> ringtonesByAlarmId,
+  }) async {
     if (!supportsPlatform) return;
     await _ensureInitialized();
     final now = DateTime.now();
     for (final dose in doses) {
       if (dose.isPending && dose.scheduledAt.isAfter(now)) {
-        await _scheduleDose(dose);
+        await _scheduleDose(
+          dose,
+          ringtonesByAlarmId[dose.alarmId] ?? AlarmRingtone.harpPulse,
+        );
       }
     }
   }
 
-  Future<void> synchronize(List<DoseRecord> doses) async {
+  Future<void> synchronize(
+    List<DoseRecord> doses, {
+    required Map<String, AlarmRingtone> ringtonesByAlarmId,
+  }) async {
     if (!supportsPlatform) return;
     await _ensureInitialized();
 
@@ -83,7 +97,8 @@ class AlarmNotificationService {
         .toList();
     final wantedIds = upcoming.map((dose) => _notificationId(dose.id)).toSet();
     final pending = await _plugin.pendingNotificationRequests();
-    final pendingIds = pending.map((request) => request.id).toSet();
+    final pendingById = {for (final request in pending) request.id: request};
+    final pendingIds = pendingById.keys.toSet();
 
     for (final id in pendingIds.difference(wantedIds)) {
       await _plugin.cancel(id: id);
@@ -91,7 +106,13 @@ class AlarmNotificationService {
     if (upcoming.isNotEmpty) await _ensureAlarmPermissionsGranted();
     for (final dose in upcoming) {
       final id = _notificationId(dose.id);
-      if (!pendingIds.contains(id)) await _scheduleDose(dose);
+      final ringtone =
+          ringtonesByAlarmId[dose.alarmId] ?? AlarmRingtone.harpPulse;
+      final payload = _notificationPayload(dose, ringtone);
+      final existing = pendingById[id];
+      if (existing?.payload == payload) continue;
+      if (existing != null) await _plugin.cancel(id: id);
+      await _scheduleDose(dose, ringtone);
     }
   }
 
@@ -141,29 +162,37 @@ class AlarmNotificationService {
     }
   }
 
-  Future<void> _scheduleDose(DoseRecord dose) {
+  Future<void> _scheduleDose(DoseRecord dose, AlarmRingtone ringtone) {
     return _plugin.zonedSchedule(
       id: _notificationId(dose.id),
       title: 'Time to take your medicine',
       body: '${dose.medicineName} - ${dose.mg} mg',
       scheduledDate: tz.TZDateTime.from(dose.scheduledAt, tz.local),
-      notificationDetails: const NotificationDetails(
+      notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
-          'medtake_dose_alarms',
-          'Medicine alarms',
+          'medtake_alarm_${ringtone.name}',
+          'Medicine alarms - ${ringtone.label}',
           channelDescription: 'Alerts when it is time to take a medicine.',
           importance: Importance.max,
           priority: Priority.max,
           category: AndroidNotificationCategory.alarm,
           audioAttributesUsage: AudioAttributesUsage.alarm,
+          sound: RawResourceAndroidNotificationSound(
+            ringtone.androidSoundResource,
+          ),
           enableVibration: true,
+          fullScreenIntent: true,
+          visibility: NotificationVisibility.public,
         ),
         iOS: DarwinNotificationDetails(sound: 'default'),
       ),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      payload: dose.id,
+      payload: _notificationPayload(dose, ringtone),
     );
   }
+
+  String _notificationPayload(DoseRecord dose, AlarmRingtone ringtone) =>
+      '${dose.id}:${ringtone.name}';
 
   int _notificationId(String doseId) {
     var hash = 0x811c9dc5;

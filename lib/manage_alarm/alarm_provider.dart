@@ -28,6 +28,10 @@ enum StopResult { taken, alreadyHandled, failed }
 /// - After 3 minutes with no Stop: the dose becomes Not Taken.
 class AlarmProvider extends ChangeNotifier
     with SafeNotifier, WidgetsBindingObserver {
+  static const _notificationSyncErrorMessage =
+      'Could not update background alarm reminders. Check notification, '
+      'exact-alarm, and full-screen intent permissions in device settings.';
+
   AlarmProvider() {
     WidgetsBinding.instance.addObserver(this);
     _authSub = _auth.userChanges().listen(_onUserChanged);
@@ -128,6 +132,7 @@ class AlarmProvider extends ChangeNotifier
           if (alarm.id == existing.id) updatedAlarm else alarm,
       ];
       notifyListeners();
+      _queueNotificationSync(_doses);
       _tick();
     }
     return true;
@@ -201,6 +206,7 @@ class AlarmProvider extends ChangeNotifier
 
     _alarms = list;
     notifyListeners();
+    _queueNotificationSync(_doses);
   }
 
   void _onDoses(QuerySnapshot<Map<String, dynamic>> snapshot) {
@@ -227,14 +233,22 @@ class AlarmProvider extends ChangeNotifier
     }
 
     final snapshot = doses.toList();
+    final ringtonesByAlarmId = {
+      for (final alarm in _alarms) alarm.id: alarm.ringtone,
+    };
     final sync = _notificationSync.then((_) async {
       try {
-        await _notificationService.synchronize(snapshot);
+        await _notificationService.synchronize(
+          snapshot,
+          ringtonesByAlarmId: ringtonesByAlarmId,
+        );
+        if (_errorMessage == _notificationSyncErrorMessage) {
+          _errorMessage = null;
+          notifyListeners();
+        }
       } catch (error) {
         debugPrint('ALARM NOTIFICATION SYNC ERROR: $error');
-        _errorMessage =
-            'Could not update background alarm reminders. Check notification '
-            'and exact-alarm permissions in device settings.';
+        _errorMessage = _notificationSyncErrorMessage;
         notifyListeners();
       }
     });
@@ -484,7 +498,14 @@ class AlarmProvider extends ChangeNotifier
           notifyListeners();
           return false;
         }
-        await _notificationService.scheduleDoses(newDoses);
+        await _notificationService.scheduleDoses(
+          newDoses,
+          ringtonesByAlarmId: {
+            for (final alarm in _alarms)
+              if (alarm.id != schedule.id) alarm.id: alarm.ringtone,
+            schedule.id: schedule.ringtone,
+          },
+        );
         notificationsPrepared = true;
       } catch (error) {
         debugPrint('ALARM NOTIFICATION SCHEDULE ERROR: $error');
